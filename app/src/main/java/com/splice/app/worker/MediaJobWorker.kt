@@ -10,6 +10,7 @@ import androidx.work.WorkerParameters
 import com.splice.app.SpliceApplication
 import com.splice.app.data.db.FailureReason
 import com.splice.app.data.db.JobStatus
+import com.splice.app.data.db.SourcePlatform
 import com.splice.app.engine.adapter.ExtractionResult
 import com.splice.app.engine.fallback.FallbackHandler
 import com.splice.app.engine.processor.MediaMetadataTag
@@ -17,6 +18,7 @@ import com.splice.app.engine.processor.ProcessingRequest
 import com.splice.app.engine.processor.ProcessingResult
 import com.splice.app.engine.processor.TrimRange
 import com.splice.app.engine.router.UrlRouter
+import com.splice.app.engine.ytdlp.YtDlpOutcome
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
@@ -28,17 +30,16 @@ import kotlin.coroutines.coroutineContext
 
 /**
  * Full modular processing pipeline running under WorkManager + Foreground Service:
- * 1. Connectivity & Storage Guard checks
- * 2. UrlRouter short-link redirect resolution & SourceAdapter delegation
- * 3. Streaming HTTP download (online-only stage)
- * 4. Local MediaProcessor conversion / trimming (offline-capable stage)
- * 5. Direct export to Scoped Storage / MediaStore + immediate temp file cleanup
- * 6. Structured FallbackHandler on any error (never crashes)
+ * - Direct media URLs (.mp3/.mp4/.m4a/.wav/.webm): fast OkHttp stream + HybridMediaProcessor
+ * - Platform/web URLs (YouTube, TikTok, IG, FB, generic pages): on-device YtDlpEngine (real MP3 / MP4 ≤720p)
+ * - Exports straight to Scoped Storage / MediaStore and deletes all temp files immediately.
  */
 class MediaJobWorker(
     appContext: Context,
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
+
+    private val directMediaExtensions = setOf("mp3", "m4a", "aac", "wav", "ogg", "mp4", "webm", "mov", "mkv")
 
     override suspend fun doWork(): Result {
         val jobId = inputData.getLong(KEY_JOB_ID, -1L)
@@ -49,13 +50,11 @@ class MediaJobWorker(
         val item = repository.getQueueItem(jobId) ?: return Result.success()
         val settings = container.preferences.settings.first()
 
-        // Gate fetch/download strictly on connectivity
         if (!container.connectivityObserver.currentStatus().isOnline) {
             repository.markWaitingOffline(jobId)
             return Result.retry()
         }
 
-        // Validate URL upfront
         if (!container.urlRouter.isValidHttpUrl(item.originalUrl)) {
             val err = FallbackHandler.unsupported(item.originalUrl)
             repository.completeFailure(item, err.reason, err.userMessage)
@@ -64,65 +63,79 @@ class MediaJobWorker(
 
         repository.incrementAttempt(jobId)
         val tempFilesToClean = mutableListOf<File>()
+        val tempDirsToClean = mutableListOf<File>()
 
         return try {
-            // Stage 1: Resolve short-link redirects & route to Source Adapter
-            setForegroundSafely(jobId.toInt(), item.resolvedTitle, "Mendeteksi tautan & adapter…", 5, true)
+            // Stage 1: Resolve short-link redirects & choose fast-path vs YtDlpEngine
+            setForegroundSafely(jobId.toInt(), item.resolvedTitle, "Mendeteksi tautan…", 5, true)
             repository.updateProgress(jobId, JobStatus.RESOLVING, 5)
 
             val routed = container.urlRouter.resolve(item.originalUrl)
-            val adapter = container.adapterRegistry.adapterFor(routed.platform, routed.resolvedUrl)
             val effectiveQuality = container.storageGuard.applyQualityGuard(
                 requested = item.quality,
                 autoDowngradeEnabled = settings.autoDowngradeOnLowStorage
             )
 
+            // Storage Guard pre-flight check (minimum 100 MB safety margin)
+            val storageStatus = container.storageGuard.check()
+            if (!container.storageGuard.hasEnoughSpace(25L * 1024L * 1024L)) {
+                val err = FallbackHandler.storageFull(storageStatus.availableBytes, 25L * 1024L * 1024L)
+                repository.completeFailure(item, err.reason, err.userMessage)
+                return Result.failure()
+            }
+
+            val urlExt = routed.resolvedUrl.substringBefore("?").substringAfterLast('.', "").lowercase()
+            val isDirectMediaUrl = routed.platform == SourcePlatform.GENERIC && urlExt in directMediaExtensions
+
+            if (!isDirectMediaUrl) {
+                return runYtDlpPipeline(
+                    container = container,
+                    jobId = jobId,
+                    item = item,
+                    resolvedUrl = routed.resolvedUrl,
+                    platform = routed.platform,
+                    quality = effectiveQuality,
+                    tempDirsToClean = tempDirsToClean
+                )
+            }
+
+            // Fast-path: direct HTTP media file
+            val adapter = container.adapterRegistry.adapterFor(routed.platform, routed.resolvedUrl)
             val stream = when (
                 val extraction = adapter.resolve(routed.resolvedUrl, item.format, effectiveQuality)
             ) {
                 is ExtractionResult.Success -> extraction.stream
                 is ExtractionResult.Failure -> {
-                    repository.completeFailure(
+                    // Fallback to YtDlpEngine if page wasn't a raw media link
+                    return runYtDlpPipeline(
+                        container = container,
+                        jobId = jobId,
                         item = item,
-                        reason = extraction.error.reason,
-                        errorLog = extraction.error.userMessage
+                        resolvedUrl = routed.resolvedUrl,
+                        platform = routed.platform,
+                        quality = effectiveQuality,
+                        tempDirsToClean = tempDirsToClean
                     )
-                    NotificationHelper.postResultNotification(
-                        applicationContext,
-                        jobId.toInt() + 20_000,
-                        "Gagal: ${extraction.error.reason.shortLabel}",
-                        extraction.error.userMessage
-                    )
-                    return Result.failure()
                 }
             }
 
-            // Stage 2: Storage Guard pre-flight check
-            val storageStatus = container.storageGuard.check()
             val expectedBytes = stream.estimatedBytes.takeIf { it > 0L } ?: (20L * 1024L * 1024L)
             if (!container.storageGuard.hasEnoughSpace(expectedBytes)) {
                 val err = FallbackHandler.storageFull(storageStatus.availableBytes, expectedBytes)
                 repository.completeFailure(item, err.reason, err.userMessage, stream.title)
-                NotificationHelper.postResultNotification(
-                    applicationContext,
-                    jobId.toInt() + 20_000,
-                    "Penyimpanan Penuh",
-                    err.userMessage
-                )
                 return Result.failure()
             }
 
             repository.updateStatus(jobId, JobStatus.DOWNLOADING, title = stream.title)
             setForegroundSafely(jobId.toInt(), stream.title, "Mengunduh media…", 10, false)
 
-            // Stage 3: Stream download to temporary cache file (deleted immediately after export)
             val tempDir = container.mediaStoreExporter.tempDir()
             val rawExt = stream.streamUrl.substringBefore("?").substringAfterLast('.', item.format.extension)
                 .takeIf { it.length in 2..5 } ?: item.format.extension
             val downloadedFile = File(tempDir, "raw_${jobId}_${System.currentTimeMillis()}.$rawExt")
             tempFilesToClean += downloadedFile
 
-            val downloadResult = downloadStream(
+            val downloadError = downloadStream(
                 httpClient = container.httpClient,
                 url = stream.streamUrl,
                 headers = stream.headers,
@@ -131,21 +144,14 @@ class MediaJobWorker(
             ) { pct, doneBytes, totalBytes ->
                 val mappedPct = 10 + (pct * 0.55).toInt()
                 repository.updateProgress(jobId, JobStatus.DOWNLOADING, mappedPct, doneBytes, totalBytes)
-                setForegroundSafely(
-                    jobId.toInt(),
-                    stream.title,
-                    "Mengunduh $pct%",
-                    mappedPct,
-                    false
-                )
+                setForegroundSafely(jobId.toInt(), stream.title, "Mengunduh $pct%", mappedPct, false)
             }
 
-            if (downloadResult != null) {
-                repository.completeFailure(item, downloadResult.reason, downloadResult.userMessage, stream.title)
+            if (downloadError != null) {
+                repository.completeFailure(item, downloadError.reason, downloadError.userMessage, stream.title)
                 return Result.failure()
             }
 
-            // Stage 4: Local conversion / trimming (runs offline once downloaded)
             repository.updateProgress(jobId, JobStatus.PROCESSING, 68, downloadedFile.length(), downloadedFile.length())
             setForegroundSafely(jobId.toInt(), stream.title, "Memproses ${item.format.name}…", 68, false)
 
@@ -186,37 +192,14 @@ class MediaJobWorker(
                 }
             }
 
-            // Stage 5: Export directly to Scoped Storage / MediaStore
-            repository.updateProgress(jobId, JobStatus.EXPORTING, 94, finalFile.length(), finalFile.length())
-            setForegroundSafely(jobId.toInt(), stream.title, "Mengekspor ke ${item.outputFolderRelative}…", 94, false)
-
-            val exported = container.mediaStoreExporter.exportFile(
-                sourceFile = finalFile,
-                desiredTitle = stream.title,
-                format = item.format,
-                relativeFolder = item.outputFolderRelative
-            ).getOrElse { err ->
-                val mapped = FallbackHandler.fromThrowable(err, "MediaStore Export")
-                repository.completeFailure(item, mapped.reason, mapped.userMessage, stream.title)
-                return Result.failure()
-            }
-
-            repository.completeSuccess(
+            exportAndComplete(
+                container = container,
+                jobId = jobId,
                 item = item,
-                finalTitle = stream.title,
-                exportedUri = exported.uri.toString(),
-                exportedDisplayPath = exported.displayPath,
-                fileSizeBytes = exported.fileSizeBytes,
+                title = stream.title,
+                file = finalFile,
                 durationMs = finalDurationMs
             )
-
-            NotificationHelper.postResultNotification(
-                context = applicationContext,
-                notificationId = jobId.toInt() + 10_000,
-                title = "Ekspor selesai (${item.format.name})",
-                message = "${stream.title} → ${exported.displayPath}"
-            )
-            Result.success()
         } catch (t: Throwable) {
             val mapped = FallbackHandler.fromThrowable(t, item.platform.displayName)
             repository.completeFailure(item, mapped.reason, mapped.userMessage)
@@ -224,7 +207,165 @@ class MediaJobWorker(
         } finally {
             // Strictly leave ZERO internal media vault/cache behind
             tempFilesToClean.forEach { file -> runCatching { if (file.exists()) file.delete() } }
+            tempDirsToClean.forEach { dir -> runCatching { if (dir.exists()) dir.deleteRecursively() } }
         }
+    }
+
+    private suspend fun runYtDlpPipeline(
+        container: com.splice.app.di.AppContainer,
+        jobId: Long,
+        item: com.splice.app.data.db.QueueItemEntity,
+        resolvedUrl: String,
+        platform: SourcePlatform,
+        quality: com.splice.app.data.db.OutputQuality,
+        tempDirsToClean: MutableList<File>
+    ): Result {
+        val repository = container.queueRepository
+
+        // Step A: Fetch real title & duration so UI immediately replaces URL placeholder
+        setForegroundSafely(jobId.toInt(), item.resolvedTitle, "Membaca info ${platform.displayName}…", 8, true)
+        val infoOutcome = container.ytDlpEngine.fetchInfo(resolvedUrl, platform)
+        val knownTitle: String?
+        val knownDurationMs: Long
+        when (infoOutcome) {
+            is YtDlpOutcome.Success -> {
+                knownTitle = infoOutcome.data.title
+                knownDurationMs = infoOutcome.data.durationMs
+                repository.updateStatus(jobId, JobStatus.DOWNLOADING, title = knownTitle)
+            }
+            is YtDlpOutcome.Failure -> {
+                // Still keep existing title if non-generic, or report clean error immediately if fatal
+                if (infoOutcome.error.reason == FailureReason.PRIVATE_CONTENT ||
+                    infoOutcome.error.reason == FailureReason.UNSUPPORTED_URL
+                ) {
+                    repository.completeFailure(item, infoOutcome.error.reason, infoOutcome.error.userMessage)
+                    NotificationHelper.postResultNotification(
+                        applicationContext,
+                        jobId.toInt() + 20_000,
+                        "Gagal: ${infoOutcome.error.reason.shortLabel}",
+                        infoOutcome.error.userMessage
+                    )
+                    return Result.failure()
+                }
+                knownTitle = null
+                knownDurationMs = 0L
+            }
+        }
+
+        val displayTitle = knownTitle ?: item.resolvedTitle
+        setForegroundSafely(jobId.toInt(), displayTitle, "Mengunduh ${item.format.name}…", 12, true)
+        repository.updateProgress(jobId, JobStatus.DOWNLOADING, 12)
+
+        val workRoot = File(
+            applicationContext.getExternalFilesDir(null) ?: applicationContext.cacheDir,
+            "splice_ytdlp_tmp"
+        ).apply { mkdirs() }
+
+        var lastProgressUpdateMs = 0L
+        val dlOutcome = container.ytDlpEngine.download(
+            jobId = jobId,
+            url = resolvedUrl,
+            platform = platform,
+            format = item.format,
+            quality = quality,
+            outputDir = workRoot,
+            knownTitle = knownTitle,
+            trimStartMs = item.trimStartMs,
+            trimEndMs = item.trimEndMs
+        ) { pct, stageHint ->
+            val now = System.currentTimeMillis()
+            if (now - lastProgressUpdateMs >= 300L || pct >= 100) {
+                lastProgressUpdateMs = now
+                val mapped = when {
+                    stageHint.startsWith("Mengonversi") || stageHint.startsWith("Merapikan") -> 85
+                    pct >= 0 -> 12 + (pct * 0.70).toInt()
+                    else -> 20
+                }
+                val status = if (stageHint.startsWith("Mengonversi") || stageHint.startsWith("Merapikan")) {
+                    JobStatus.PROCESSING
+                } else {
+                    JobStatus.DOWNLOADING
+                }
+                setForegroundSafelyAsync(jobId.toInt(), displayTitle, stageHint, mapped)
+                kotlinx.coroutines.runBlocking {
+                    repository.updateProgress(jobId, status, mapped)
+                }
+            }
+        }
+
+        return when (dlOutcome) {
+            is YtDlpOutcome.Success -> {
+                dlOutcome.data.file.parentFile?.let { tempDirsToClean += it }
+                exportAndComplete(
+                    container = container,
+                    jobId = jobId,
+                    item = item,
+                    title = dlOutcome.data.title,
+                    file = dlOutcome.data.file,
+                    durationMs = knownDurationMs.takeIf { it > 0L } ?: dlOutcome.data.durationMs
+                )
+            }
+            is YtDlpOutcome.Failure -> {
+                if (dlOutcome.error.reason == FailureReason.CANCELLED) {
+                    return Result.success()
+                }
+                val finalTitle = dlOutcome.resolvedTitle ?: displayTitle
+                repository.completeFailure(
+                    item = item,
+                    reason = dlOutcome.error.reason,
+                    errorLog = dlOutcome.error.userMessage,
+                    resolvedTitle = finalTitle
+                )
+                NotificationHelper.postResultNotification(
+                    applicationContext,
+                    jobId.toInt() + 20_000,
+                    "Gagal: ${dlOutcome.error.reason.shortLabel}",
+                    "$finalTitle — ${dlOutcome.error.userMessage}"
+                )
+                Result.failure()
+            }
+        }
+    }
+
+    private suspend fun exportAndComplete(
+        container: com.splice.app.di.AppContainer,
+        jobId: Long,
+        item: com.splice.app.data.db.QueueItemEntity,
+        title: String,
+        file: File,
+        durationMs: Long
+    ): Result {
+        val repository = container.queueRepository
+        repository.updateProgress(jobId, JobStatus.EXPORTING, 94, file.length(), file.length())
+        setForegroundSafely(jobId.toInt(), title, "Mengekspor ke ${item.outputFolderRelative}…", 94, false)
+
+        val exported = container.mediaStoreExporter.exportFile(
+            sourceFile = file,
+            desiredTitle = title,
+            format = item.format,
+            relativeFolder = item.outputFolderRelative
+        ).getOrElse { err ->
+            val mapped = FallbackHandler.fromThrowable(err, "MediaStore Export")
+            repository.completeFailure(item, mapped.reason, mapped.userMessage, title)
+            return Result.failure()
+        }
+
+        repository.completeSuccess(
+            item = item,
+            finalTitle = title,
+            exportedUri = exported.uri.toString(),
+            exportedDisplayPath = exported.displayPath,
+            fileSizeBytes = exported.fileSizeBytes,
+            durationMs = durationMs
+        )
+
+        NotificationHelper.postResultNotification(
+            context = applicationContext,
+            notificationId = jobId.toInt() + 10_000,
+            title = "Ekspor selesai (${item.format.name})",
+            message = "$title → ${exported.displayPath}"
+        )
+        return Result.success()
     }
 
     private suspend fun downloadStream(

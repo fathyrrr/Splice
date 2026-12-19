@@ -15,6 +15,7 @@ import com.splice.app.engine.adapter.YouTubeAdapter
 import com.splice.app.engine.processor.HybridMediaProcessor
 import com.splice.app.engine.processor.MediaProcessor
 import com.splice.app.engine.router.UrlRouter
+import com.splice.app.engine.ytdlp.YtDlpEngine
 import com.splice.app.network.ConnectivityObserver
 import com.splice.app.worker.QueueScheduler
 import kotlinx.coroutines.CoroutineScope
@@ -67,12 +68,18 @@ class AppContainer(context: Context) {
         )
     }
     val mediaProcessor: MediaProcessor by lazy { HybridMediaProcessor(applicationContext) }
+    val ytDlpEngine: YtDlpEngine by lazy { YtDlpEngine(applicationContext) }
 
     val queueScheduler: QueueScheduler by lazy {
         QueueScheduler(applicationContext, queueRepository)
     }
 
     init {
+        // Warm up yt-dlp + lite FFmpeg asynchronously on app startup so first share is fast.
+        appScope.launch {
+            ytDlpEngine.ensureInitialized()
+        }
+
         // Automatically resume WAITING_OFFLINE jobs as soon as connectivity returns.
         appScope.launch {
             connectivityObserver.status

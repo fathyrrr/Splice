@@ -84,6 +84,12 @@ class QueueRepository(
 
         val duplicate = queueDao.findActiveDuplicate(normalized, format)
         if (duplicate != null) {
+            if (duplicate.status == JobStatus.FAILED) {
+                val reset = markQueuedForRetry(duplicate.id, isOnline)
+                if (reset != null) {
+                    return EnqueueOutcome.Enqueued(reset)
+                }
+            }
             return EnqueueOutcome.DuplicateSkipped(duplicate)
         }
 
@@ -180,6 +186,8 @@ class QueueRepository(
         fileSizeBytes: Long,
         durationMs: Long
     ) {
+        // Clear old failed history rows for the same URL+format once it succeeds
+        historyDao.deleteFailedForUrl(item.normalizedUrl, item.format)
         historyDao.insert(
             HistoryItemEntity(
                 originalUrl = item.originalUrl,
@@ -204,7 +212,7 @@ class QueueRepository(
         errorLog: String,
         resolvedTitle: String? = null
     ) {
-        val titleToStore = resolvedTitle ?: item.resolvedTitle
+        val titleToStore = resolvedTitle?.takeIf { it.isNotBlank() } ?: item.resolvedTitle
         queueDao.updateStatus(
             id = item.id,
             status = JobStatus.FAILED,
@@ -212,6 +220,8 @@ class QueueRepository(
             errorDetail = errorLog,
             title = titleToStore
         )
+        // Keep only the latest failed log for the same URL+format so history stays clean
+        historyDao.deleteFailedForUrl(item.normalizedUrl, item.format)
         historyDao.insert(
             HistoryItemEntity(
                 originalUrl = item.originalUrl,

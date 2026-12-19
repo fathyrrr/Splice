@@ -358,6 +358,7 @@ fun HomeQueueScreen(
                                                             )
                                                         }
                                                     } else {
+                                                        container.ytDlpEngine.cancelJob(job.id)
                                                         container.queueScheduler.cancelJob(job.id)
                                                         container.queueRepository.markPaused(job.id)
                                                     }
@@ -385,6 +386,7 @@ fun HomeQueueScreen(
                                             },
                                             onCancel = {
                                                 scope.launch {
+                                                    container.ytDlpEngine.cancelJob(job.id)
                                                     container.queueScheduler.cancelJob(job.id)
                                                     container.queueRepository.markCancelled(job.id)
                                                 }
@@ -744,9 +746,19 @@ private fun QueueItemRow(
             }
 
             if (isFailed) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     SmallPillActionButton(text = "Salin", onClick = onCopy)
                     SmallPillActionButton(text = "Ulangi", emphasized = true, onClick = onRetry)
+                    GlassIconButton(
+                        icon = Icons.Outlined.Close,
+                        contentDescription = "Hapus item gagal",
+                        tint = SpliceColors.OnSurfaceVariant,
+                        sizeDp = 30,
+                        onClick = onCancel
+                    )
                 }
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -390,7 +390,14 @@ fun ShareCaptureScreen(
                         }
                         isSubmitting = true
                         scope.launch {
-                            val titleHint = "${detectedPlatform.displayName} • ${cleanUrl.substringAfterLast('/').take(28).ifBlank { "Media" }}"
+                            val cleanPathSegment = cleanUrl
+                                .substringBefore('?')
+                                .substringBefore('#')
+                                .trimEnd('/')
+                                .substringAfterLast('/')
+                                .take(28)
+                                .ifBlank { "Media" }
+                            val titleHint = "${detectedPlatform.displayName} • $cleanPathSegment"
                             when (
                                 val outcome = container.queueRepository.enqueueJob(
                                     originalUrl = cleanUrl,

@@ -44,7 +44,7 @@ interface QueueDao {
         SELECT * FROM queue_items
         WHERE normalizedUrl = :normalizedUrl
           AND format = :format
-          AND status IN ('WAITING_OFFLINE', 'QUEUED', 'RESOLVING', 'DOWNLOADING', 'PROCESSING', 'EXPORTING', 'PAUSED')
+          AND status IN ('WAITING_OFFLINE', 'QUEUED', 'RESOLVING', 'DOWNLOADING', 'PROCESSING', 'EXPORTING', 'PAUSED', 'FAILED')
         LIMIT 1
         """
     )
@@ -119,6 +119,9 @@ interface HistoryDao {
 
     @Query("DELETE FROM history_items WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM history_items WHERE normalizedUrl = :normalizedUrl AND format = :format AND succeeded = 0")
+    suspend fun deleteFailedForUrl(normalizedUrl: String, format: MediaFormat)
 
     @Query("DELETE FROM history_items WHERE succeeded = 0")
     suspend fun clearErrors()

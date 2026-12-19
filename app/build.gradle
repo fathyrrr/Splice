@@ -26,9 +26,9 @@ android {
             useSupportLibrary = true
         }
 
-        // ABI compatibility for future native FFmpeg/C++ binding integration
+        // Target modern 64-bit Android phones to keep APK well under 50 MB
         ndk {
-            abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64'
+            abiFilters 'arm64-v8a'
         }
     }
 
@@ -72,6 +72,10 @@ android {
     }
 
     packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols += ['**/*.zip.so']
+        }
         resources {
             excludes += '/META-INF/{AL2.0,LGPL2.1}'
         }
@@ -124,6 +128,10 @@ dependencies {
     // Coroutines & Networking
     implementation libs.kotlinx.coroutines.android
     implementation libs.okhttp
+
+    // On-device yt-dlp + lite FFmpeg (MP3 LAME + MP4 merge/remux, ~6.6 MB per ABI)
+    implementation libs.youtubedl.boom.lite
+    implementation libs.youtubedl.boom.commons
 
     // Testing
     testImplementation libs.junit

@@ -30,8 +30,10 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -45,6 +47,8 @@ import com.splice.app.data.prefs.SpliceSettings
 import com.splice.app.data.repository.EnqueueOutcome
 import com.splice.app.di.AppContainer
 import com.splice.app.engine.adapter.AdapterHealth
+import com.splice.app.engine.ytdlp.EngineInitState
+import com.splice.app.engine.ytdlp.EngineUpdateResult
 import com.splice.app.ui.components.GlassIconButton
 import com.splice.app.ui.components.GlassSectionCard
 import com.splice.app.ui.components.GlassSwitchRow
@@ -73,6 +77,9 @@ fun EngineSettingsScreen(
     val networkStatus by container.connectivityObserver.status.collectAsStateWithLifecycle()
     val storageStatus = remember { container.storageGuard.check() }
     val adapterStatuses = remember { container.adapterRegistry.allStatuses() }
+    val engineState by container.ytDlpEngine.initState.collectAsStateWithLifecycle()
+    val engineVersion by container.ytDlpEngine.engineVersion.collectAsStateWithLifecycle()
+    var isUpdatingEngine by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -237,22 +244,60 @@ fun EngineSettingsScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = container.mediaProcessor.engineName,
-                                        style = SpliceTypographyTokens.MonoSm,
-                                        color = SpliceColors.OnSurface
-                                    )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        StatusDot(color = SpliceColors.Success)
                                         Text(
-                                            text = "Siap",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = SpliceColors.Success
+                                            text = if (!engineVersion.isNullOrBlank()) {
+                                                "yt-dlp v$engineVersion • FFmpeg Lite"
+                                            } else {
+                                                "yt-dlp + FFmpeg Lite"
+                                            },
+                                            style = SpliceTypographyTokens.MonoSm,
+                                            color = SpliceColors.OnSurface
                                         )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            val dotColor = when (engineState) {
+                                                EngineInitState.READY -> SpliceColors.Success
+                                                EngineInitState.INITIALIZING -> SpliceColors.Secondary
+                                                EngineInitState.ERROR -> SpliceColors.Error
+                                                EngineInitState.IDLE -> SpliceColors.Outline
+                                            }
+                                            StatusDot(color = dotColor)
+                                            Text(
+                                                text = if (isUpdatingEngine) "Memperbarui…" else engineState.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = dotColor
+                                            )
+                                        }
                                     }
+                                    SmallPillActionButton(
+                                        text = if (isUpdatingEngine) "Cek…" else "Update",
+                                        emphasized = true,
+                                        onClick = {
+                                            if (isUpdatingEngine) return@SmallPillActionButton
+                                            isUpdatingEngine = true
+                                            scope.launch {
+                                                val res = container.ytDlpEngine.updateEngine()
+                                                isUpdatingEngine = false
+                                                val msg = when (res) {
+                                                    is EngineUpdateResult.Updated ->
+                                                        "Engine diperbarui ke v${res.version}"
+                                                    is EngineUpdateResult.AlreadyLatest ->
+                                                        "Engine sudah versi terbaru (v${res.version})"
+                                                    is EngineUpdateResult.Failed ->
+                                                        "Gagal update: ${res.message}"
+                                                }
+                                                snackbarHostState.showSnackbar(msg)
+                                            }
+                                        }
+                                    )
                                 }
 
                                 adapterStatuses.forEach { adapter ->
