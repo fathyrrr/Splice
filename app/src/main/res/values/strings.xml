@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Splice</string>
+    <string name="notif_channel_queue_name">Antrean &amp; Proses Media</string>
+    <string name="notif_channel_queue_desc">Menampilkan progres unduh, konversi, dan ekspor media ke penyimpanan perangkat.</string>
+    <string name="notif_channel_done_name">Status Ekspor</string>
+    <string name="notif_channel_done_desc">Memberitahukan hasil ekspor berhasil atau gagal dari antrean Splice.</string>
+    <string name="action_cancel">Batalkan</string>
+    <string name="action_retry">Ulangi</string>
+</resources>

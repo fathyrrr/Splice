@@ -1,0 +1,28 @@
+# Android / Gradle
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build/
+app/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# Signing secrets (NEVER commit)
+keystore.properties
+*.jks
+*.keystore
+
+# Local Stitch export reference assets
+stitch_splice_personal_media_archive_ui_ux/
+
+# Temp / logs
+*.log
+*.hprof
