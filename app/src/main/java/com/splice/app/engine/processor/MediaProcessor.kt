@@ -231,6 +231,7 @@ class Media3TransformerProcessor(
 class HybridMediaProcessor(
     private val context: Context
 ) : MediaProcessor {
+    @OptIn(UnstableApi::class)
     private val transformerProcessor = Media3TransformerProcessor(context)
 
     override val engineName: String = "Hybrid (Media3 + FFmpeg Hook)"

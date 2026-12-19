@@ -25,8 +25,10 @@ import androidx.navigation.navArgument
 import com.splice.app.data.repository.UrlNormalizer
 import com.splice.app.ui.home.HomeQueueScreen
 import com.splice.app.ui.navigation.SpliceRoutes
+import com.splice.app.ui.player.PreviewPlayerScreen
 import com.splice.app.ui.settings.EngineSettingsScreen
 import com.splice.app.ui.share.ShareCaptureScreen
+import com.splice.app.ui.slicer.ClipSlicerScreen
 import com.splice.app.ui.theme.SpliceColors
 import com.splice.app.ui.theme.SpliceTheme
 
@@ -113,6 +115,64 @@ class MainActivity : ComponentActivity() {
                             EngineSettingsScreen(
                                 container = container,
                                 onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(
+                            route = SpliceRoutes.SLICER,
+                            arguments = listOf(
+                                navArgument("sourceUri") { type = NavType.StringType; defaultValue = "" },
+                                navArgument("title") { type = NavType.StringType; defaultValue = "Media" },
+                                navArgument("durationMs") { type = NavType.LongType; defaultValue = 0L },
+                                navArgument("format") { type = NavType.StringType; defaultValue = "MP3" }
+                            )
+                        ) { entry ->
+                            ClipSlicerScreen(
+                                container = container,
+                                sourceUriString = entry.arguments?.getString("sourceUri").orEmpty(),
+                                initialTitle = entry.arguments?.getString("title").orEmpty(),
+                                initialDurationMs = entry.arguments?.getLong("durationMs") ?: 0L,
+                                initialFormatName = entry.arguments?.getString("format") ?: "MP3",
+                                onBack = { navController.popBackStack() },
+                                onExported = {
+                                    navController.popBackStack(SpliceRoutes.HOME, inclusive = false)
+                                }
+                            )
+                        }
+
+                        composable(
+                            route = SpliceRoutes.PLAYER,
+                            arguments = listOf(
+                                navArgument("uri") { type = NavType.StringType; defaultValue = "" },
+                                navArgument("title") { type = NavType.StringType; defaultValue = "Pratinjau" },
+                                navArgument("subtitle") { type = NavType.StringType; defaultValue = "" },
+                                navArgument("path") { type = NavType.StringType; defaultValue = "" },
+                                navArgument("isVideo") { type = NavType.BoolType; defaultValue = false }
+                            )
+                        ) { entry ->
+                            val mediaUri = entry.arguments?.getString("uri").orEmpty()
+                            val mediaTitle = entry.arguments?.getString("title").orEmpty()
+                            val mediaSubtitle = entry.arguments?.getString("subtitle").orEmpty()
+                            val mediaPath = entry.arguments?.getString("path").orEmpty()
+                            val isVideo = entry.arguments?.getBoolean("isVideo") ?: false
+
+                            PreviewPlayerScreen(
+                                mediaUriString = mediaUri,
+                                title = mediaTitle,
+                                subtitle = mediaSubtitle,
+                                displayPath = mediaPath,
+                                isVideo = isVideo,
+                                onBack = { navController.popBackStack() },
+                                onOpenSlicer = { durMs ->
+                                    navController.navigate(
+                                        SpliceRoutes.slicer(
+                                            sourceUri = mediaUri,
+                                            title = mediaTitle,
+                                            durationMs = durMs,
+                                            format = if (isVideo) "MP4" else "MP3"
+                                        )
+                                    )
+                                }
                             )
                         }
                     }
