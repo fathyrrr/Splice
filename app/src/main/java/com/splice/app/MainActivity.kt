@@ -25,6 +25,7 @@ import androidx.navigation.navArgument
 import com.splice.app.data.repository.UrlNormalizer
 import com.splice.app.ui.home.HomeQueueScreen
 import com.splice.app.ui.navigation.SpliceRoutes
+import com.splice.app.ui.settings.EngineSettingsScreen
 import com.splice.app.ui.share.ShareCaptureScreen
 import com.splice.app.ui.theme.SpliceColors
 import com.splice.app.ui.theme.SpliceTheme
@@ -109,14 +110,9 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable(SpliceRoutes.SETTINGS) {
-                            HomeQueueScreen(
+                            EngineSettingsScreen(
                                 container = container,
-                                onOpenShareCapture = { rawUrl ->
-                                    navController.navigate(SpliceRoutes.shareCapture(rawUrl))
-                                },
-                                onOpenSettings = {},
-                                onOpenSlicer = { _, _, _, _ -> },
-                                onOpenPlayer = { _, _, _, _, _ -> }
+                                onBack = { navController.popBackStack() }
                             )
                         }
                     }

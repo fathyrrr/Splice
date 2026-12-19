@@ -108,6 +108,7 @@ fun HomeQueueScreen(
     val settings by container.preferences.settings.collectAsStateWithLifecycle(
         initialValue = com.splice.app.data.prefs.SpliceSettings()
     )
+    val storageStatus = remember(historyItems.size) { container.storageGuard.check() }
 
     var pasteInput by remember { mutableStateOf("") }
     var searchQuery by remember { mutableStateOf("") }
@@ -319,8 +320,8 @@ fun HomeQueueScreen(
                     item(key = "queue_section") {
                         Column(verticalArrangement = Arrangement.spacedBy(SpliceSpacing.GutterSm)) {
                             SectionHeaderRow(
-                                title = "Antrean Aktif",
-                                trailing = "${queueItems.size} item"
+                                title = "Antrean Aktif (${queueItems.size})",
+                                trailing = storageStatus.formattedAvailable
                             )
 
                             if (queueItems.isEmpty()) {
