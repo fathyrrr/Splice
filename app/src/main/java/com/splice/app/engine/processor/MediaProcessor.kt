@@ -72,34 +72,49 @@ interface MediaProcessor {
  * Ready to be bound to a native FFmpeg C/C++ JNI wrapper or dev.ffmpegkit-maintained artifact.
  */
 object FfmpegCommandBuilder {
-    fun buildCommand(request: ProcessingRequest): List<String> = buildList {
+    fun buildCommand(request: ProcessingRequest): List<String> = buildCommand(
+        inputPath = request.inputUri.toString(),
+        outputPath = request.outputFile.absolutePath,
+        format = request.format,
+        quality = request.quality,
+        trim = request.trim,
+        metadata = request.metadata
+    )
+
+    fun buildCommand(
+        inputPath: String,
+        outputPath: String,
+        format: MediaFormat,
+        quality: OutputQuality,
+        trim: TrimRange? = null,
+        metadata: MediaMetadataTag
+    ): List<String> = buildList {
         add("-y")
-        val trim = request.trim
         if (trim != null && trim.startMs > 0L) {
             add("-ss")
             add(formatSeconds(trim.startMs))
         }
         add("-i")
-        add(request.inputUri.toString())
+        add(inputPath)
 
         if (trim?.endMs != null && trim.endMs > trim.startMs) {
             add("-to")
             add(formatSeconds(trim.endMs))
         }
 
-        if (request.format == MediaFormat.MP3) {
+        if (format == MediaFormat.MP3) {
             add("-vn")
             add("-codec:a")
             add("libmp3lame")
             add("-b:a")
-            add("${request.quality.kbpsOrHeight}k")
+            add("${quality.kbpsOrHeight}k")
         } else {
             add("-c:v")
             add("libx264")
             add("-preset")
             add("veryfast")
             add("-vf")
-            add("scale=-2:${request.quality.kbpsOrHeight}")
+            add("scale=-2:${quality.kbpsOrHeight}")
             add("-c:a")
             add("aac")
             add("-b:a")
@@ -109,13 +124,13 @@ object FfmpegCommandBuilder {
         }
 
         add("-metadata")
-        add("title=${request.metadata.title}")
-        request.metadata.artist?.takeIf { it.isNotBlank() }?.let {
+        add("title=${metadata.title}")
+        metadata.artist?.takeIf { it.isNotBlank() }?.let {
             add("-metadata")
             add("artist=$it")
         }
 
-        add(request.outputFile.absolutePath)
+        add(outputPath)
     }
 
     private fun formatSeconds(ms: Long): String {
@@ -231,7 +246,6 @@ class Media3TransformerProcessor(
 class HybridMediaProcessor(
     private val context: Context
 ) : MediaProcessor {
-    @OptIn(UnstableApi::class)
     private val transformerProcessor = Media3TransformerProcessor(context)
 
     override val engineName: String = "Hybrid (Media3 + FFmpeg Hook)"
