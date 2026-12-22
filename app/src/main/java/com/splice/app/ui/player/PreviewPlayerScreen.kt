@@ -2,6 +2,11 @@ package com.splice.app.ui.player
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Forward10
@@ -60,6 +66,7 @@ import com.splice.app.ui.theme.SpliceColors
 import com.splice.app.ui.theme.SpliceSpacing
 import com.splice.app.ui.theme.SpliceTypographyTokens
 import com.splice.app.ui.theme.ambientObsidianBackground
+import com.splice.app.ui.theme.bounceClick
 import com.splice.app.ui.theme.glassPanel
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -176,27 +183,55 @@ fun PreviewPlayerScreen(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
+                    val pulseTransition = rememberInfiniteTransition(label = "audioRing")
+                    val ringScale by pulseTransition.animateFloat(
+                        initialValue = 1f,
+                        targetValue = if (isPlaying) 1.18f else 1f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(1400),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "ringScale"
+                    )
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(84.dp)
-                                .clip(CircleShape)
-                                .background(SpliceColors.SecondaryContainer)
-                                .border(1.dp, SpliceColors.Secondary.copy(alpha = 0.4f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Headphones,
-                                contentDescription = null,
-                                tint = SpliceColors.Secondary,
-                                modifier = Modifier.size(38.dp)
+                        Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                modifier = Modifier
+                                    .size(120.dp)
+                                    .graphicsLayer {
+                                        scaleX = ringScale
+                                        scaleY = ringScale
+                                    }
+                                    .clip(CircleShape)
+                                    .border(
+                                        1.dp,
+                                        SpliceColors.Secondary.copy(alpha = if (isPlaying) 0.28f else 0.1f),
+                                        CircleShape
+                                    )
                             )
+                            Box(
+                                modifier = Modifier
+                                    .size(86.dp)
+                                    .glassPanel(
+                                        shape = CircleShape,
+                                        containerColor = SpliceColors.SecondaryContainer,
+                                        borderColor = SpliceColors.Secondary.copy(alpha = 0.45f)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Headphones,
+                                    contentDescription = null,
+                                    tint = SpliceColors.Secondary,
+                                    modifier = Modifier.size(38.dp)
+                                )
+                            }
                         }
                         Text(
-                            text = "Pratinjau Audio Media3",
+                            text = if (isPlaying) "SEDANG DIPUTAR · MEDIA3" else "DIJEDA · MEDIA3",
                             style = SpliceTypographyTokens.MonoSm,
                             color = SpliceColors.OnSurfaceVariant
                         )
@@ -298,7 +333,7 @@ fun PreviewPlayerScreen(
                         .size(64.dp)
                         .clip(CircleShape)
                         .background(SpliceColors.Primary)
-                        .clickable {
+                        .bounceClick(pressedScale = 0.91f) {
                             if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                         },
                     contentAlignment = Alignment.Center

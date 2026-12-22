@@ -93,7 +93,13 @@ fun ShareCaptureScreen(
     }
     var isSubmitting by remember { mutableStateOf(false) }
 
-    val qualityOptions = remember(selectedFormat) { OutputQuality.optionsFor(selectedFormat) }
+    val qualityOptions = remember(selectedFormat) {
+        if (selectedFormat == MediaFormat.MP3) {
+            listOf(OutputQuality.AUDIO_128, OutputQuality.AUDIO_192, OutputQuality.AUDIO_320)
+        } else {
+            listOf(OutputQuality.VIDEO_480P, OutputQuality.VIDEO_720P)
+        }
+    }
     val estDurationMin = if (quickTrim == QuickTrimPreset.FIRST_5M) 5.0 else if (quickTrim == QuickTrimPreset.CUSTOM) 1.0 else 10.0
     val estimatedSizeText = remember(selectedQuality, estDurationMin) {
         val mb = selectedQuality.estimatedMbPerMinute * estDurationMin
