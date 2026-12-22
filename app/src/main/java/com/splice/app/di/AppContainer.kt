@@ -15,6 +15,7 @@ import com.splice.app.engine.adapter.YouTubeAdapter
 import com.splice.app.engine.processor.HybridMediaProcessor
 import com.splice.app.engine.processor.MediaProcessor
 import com.splice.app.engine.router.UrlRouter
+import com.splice.app.engine.youtube.YouTubeNewPipeEngine
 import com.splice.app.engine.ytdlp.YtDlpEngine
 import com.splice.app.network.ConnectivityObserver
 import com.splice.app.worker.QueueScheduler
@@ -69,6 +70,9 @@ class AppContainer(context: Context) {
     }
     val mediaProcessor: MediaProcessor by lazy { HybridMediaProcessor(applicationContext) }
     val ytDlpEngine: YtDlpEngine by lazy { YtDlpEngine(applicationContext) }
+    val youTubeEngine: YouTubeNewPipeEngine by lazy {
+        YouTubeNewPipeEngine(applicationContext, httpClient)
+    }
 
     val queueScheduler: QueueScheduler by lazy {
         QueueScheduler(applicationContext, queueRepository)

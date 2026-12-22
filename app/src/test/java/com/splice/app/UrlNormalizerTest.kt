@@ -20,8 +20,10 @@ class UrlNormalizerTest {
 
     @Test
     fun `normalize removes tracking params for deduplication`() {
-        val a = UrlNormalizer.normalize("https://www.youtube.com/watch?v=dQw4w9&si=abc&utm_source=share")
-        val b = UrlNormalizer.normalize("https://m.youtube.com/watch?v=dQw4w9&feature=youtu.be")
+        val a = UrlNormalizer.normalize("https://www.youtube.com/watch?v=dQw4w9WgXcQ&si=abc&utm_source=share")
+        val b = UrlNormalizer.normalize("https://m.youtube.com/watch?v=dQw4w9WgXcQ&feature=youtu.be")
+        val c = UrlNormalizer.normalize("https://youtu.be/dQw4w9WgXcQ?is=jlycpiGNZ1")
         assertEquals(a, b)
+        assertEquals(a, c)
     }
 }

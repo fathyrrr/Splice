@@ -221,6 +221,71 @@ class MediaJobWorker(
         tempDirsToClean: MutableList<File>
     ): Result {
         val repository = container.queueRepository
+        val workRoot = File(
+            applicationContext.getExternalFilesDir(null) ?: applicationContext.cacheDir,
+            "splice_ytdlp_tmp"
+        ).apply { mkdirs() }
+
+        // Try NewPipeExtractor first for YouTube (handles signature/n-param decryption via built-in Rhino JS)
+        if (platform == SourcePlatform.YOUTUBE) {
+            setForegroundSafely(jobId.toInt(), item.resolvedTitle, "Membaca stream YouTube…", 8, true)
+            var npTitle: String? = null
+            var lastNpUpdateMs = 0L
+            val npResult = container.youTubeEngine.download(
+                jobId = jobId,
+                url = resolvedUrl,
+                format = item.format,
+                quality = quality,
+                outputDir = workRoot,
+                trimStartMs = item.trimStartMs,
+                trimEndMs = item.trimEndMs,
+                onTitleResolved = { resolvedTitle ->
+                    npTitle = resolvedTitle
+                    repository.updateStatus(jobId, JobStatus.DOWNLOADING, title = resolvedTitle)
+                },
+                onProgress = { pct, hint ->
+                    val now = System.currentTimeMillis()
+                    if (now - lastNpUpdateMs >= 280L || pct >= 95) {
+                        lastNpUpdateMs = now
+                        val stageStatus = if (hint.startsWith("Mengonversi") || hint.startsWith("Menggabungkan") || hint.startsWith("Memotong")) {
+                            JobStatus.PROCESSING
+                        } else {
+                            JobStatus.DOWNLOADING
+                        }
+                        repository.updateProgress(jobId, stageStatus, pct)
+                        setForegroundSafelyAsync(jobId.toInt(), npTitle ?: item.resolvedTitle, hint, pct)
+                    }
+                }
+            )
+            when (npResult) {
+                is YtDlpOutcome.Success -> {
+                    npResult.data.file.parentFile?.let { tempDirsToClean += it }
+                    return exportAndComplete(
+                        container = container,
+                        jobId = jobId,
+                        item = item,
+                        title = npResult.data.title,
+                        file = npResult.data.file,
+                        durationMs = npResult.data.durationMs
+                    )
+                }
+                is YtDlpOutcome.Failure -> {
+                    if (npResult.error.reason == FailureReason.PRIVATE_CONTENT) {
+                        val finalTitle = npResult.resolvedTitle ?: npTitle ?: item.resolvedTitle
+                        repository.completeFailure(item, npResult.error.reason, npResult.error.userMessage, finalTitle)
+                        return Result.failure()
+                    }
+                    // Otherwise fall back automatically to yt-dlp
+                    setForegroundSafely(
+                        jobId.toInt(),
+                        npTitle ?: item.resolvedTitle,
+                        "Mencoba engine cadangan (yt-dlp)…",
+                        10,
+                        true
+                    )
+                }
+            }
+        }
 
         // Step A: Fetch real title & duration so UI immediately replaces URL placeholder
         setForegroundSafely(jobId.toInt(), item.resolvedTitle, "Membaca info ${platform.displayName}…", 8, true)
@@ -255,11 +320,6 @@ class MediaJobWorker(
         val displayTitle = knownTitle ?: item.resolvedTitle
         setForegroundSafely(jobId.toInt(), displayTitle, "Mengunduh ${item.format.name}…", 12, true)
         repository.updateProgress(jobId, JobStatus.DOWNLOADING, 12)
-
-        val workRoot = File(
-            applicationContext.getExternalFilesDir(null) ?: applicationContext.cacheDir,
-            "splice_ytdlp_tmp"
-        ).apply { mkdirs() }
 
         var lastProgressUpdateMs = 0L
         val dlOutcome = container.ytDlpEngine.download(

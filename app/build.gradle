@@ -64,6 +64,7 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+        coreLibraryDesugaringEnabled true
     }
 
     buildFeatures {
@@ -132,6 +133,10 @@ dependencies {
     // On-device yt-dlp + lite FFmpeg (MP3 LAME + MP4 merge/remux, ~6.6 MB per ABI)
     implementation libs.youtubedl.boom.lite
     implementation libs.youtubedl.boom.commons
+
+    // Lightweight pure-JVM YouTube extractor (handles cipher/n-param via built-in Rhino JS, ~2 MB)
+    implementation libs.newpipe.extractor
+    coreLibraryDesugaring libs.desugar.jdk.libs.nio
 
     // Testing
     testImplementation libs.junit

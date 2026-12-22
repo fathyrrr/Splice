@@ -159,9 +159,6 @@ class YtDlpEngine(private val appContext: Context) {
                 .addOption("--no-playlist")
                 .addOption("--no-warnings")
                 .addOption("--socket-timeout", "20")
-            if (platform == SourcePlatform.YOUTUBE) {
-                req.addOption("--extractor-args", "youtube:player_client=android,ios,mweb")
-            }
 
             val deferred = CompletableDeferred<YtDlpOutcome<YtDlpMediaInfo>>()
             YoutubeDL.getInfo(
@@ -213,6 +210,59 @@ class YtDlpEngine(private val appContext: Context) {
             )
         }
 
+        val firstResult = executeDownloadAttempt(
+            jobId = jobId,
+            url = url,
+            platform = platform,
+            format = format,
+            quality = quality,
+            outputDir = outputDir,
+            knownTitle = knownTitle,
+            trimStartMs = trimStartMs,
+            trimEndMs = trimEndMs,
+            extraPlayerClient = null,
+            useRelaxedBestFormat = false,
+            onProgress = onProgress
+        )
+
+        if (firstResult is YtDlpOutcome.Failure &&
+            platform == SourcePlatform.YOUTUBE &&
+            firstResult.error.technicalDetail?.contains("Requested format is not available", ignoreCase = true) == true
+        ) {
+            onProgress(10, "Mencoba jalur cadangan YouTube…")
+            return@withContext executeDownloadAttempt(
+                jobId = jobId,
+                url = url,
+                platform = platform,
+                format = format,
+                quality = quality,
+                outputDir = outputDir,
+                knownTitle = knownTitle,
+                trimStartMs = trimStartMs,
+                trimEndMs = trimEndMs,
+                extraPlayerClient = "youtube:player_client=android_vr,ios,tv_embedded",
+                useRelaxedBestFormat = true,
+                onProgress = onProgress
+            )
+        }
+
+        firstResult
+    }
+
+    private suspend fun executeDownloadAttempt(
+        jobId: Long,
+        url: String,
+        platform: SourcePlatform,
+        format: MediaFormat,
+        quality: OutputQuality,
+        outputDir: File,
+        knownTitle: String?,
+        trimStartMs: Long?,
+        trimEndMs: Long?,
+        extraPlayerClient: String?,
+        useRelaxedBestFormat: Boolean,
+        onProgress: (percent: Int, statusHint: String) -> Unit
+    ): YtDlpOutcome<YtDlpDownloadResult> = withContext(Dispatchers.IO) {
         val jobDir = File(outputDir, "job_${jobId}_${System.currentTimeMillis()}").apply {
             if (exists()) deleteRecursively()
             mkdirs()
@@ -227,13 +277,13 @@ class YtDlpEngine(private val appContext: Context) {
             .addOption("--retries", "3")
             .addOption("-o", outputTemplate)
 
-        if (platform == SourcePlatform.YOUTUBE) {
-            req.addOption("--extractor-args", "youtube:player_client=android,ios,mweb")
+        if (!extraPlayerClient.isNullOrBlank()) {
+            req.addOption("--extractor-args", extraPlayerClient)
         }
 
         // Format selection: real MP3 (libmp3lame) or MP4 up to 720p (merged/remuxed cleanly by lite FFmpeg)
         if (format == MediaFormat.MP3) {
-            req.addOption("-f", "bestaudio/best")
+            req.addOption("-f", if (useRelaxedBestFormat) "bestaudio/best/ba/b" else "ba/bestaudio/b/best")
             req.addOption("-x")
             req.addOption("--audio-format", "mp3")
             req.addOption("--audio-quality", "${quality.kbpsOrHeight}K")
@@ -241,10 +291,14 @@ class YtDlpEngine(private val appContext: Context) {
             val maxHeight = quality.kbpsOrHeight.coerceAtMost(720)
             req.addOption(
                 "-f",
-                "bestvideo[height<=$maxHeight][ext=mp4]+bestaudio[ext=m4a]/" +
-                    "bestvideo[height<=$maxHeight]+bestaudio/" +
-                    "best[height<=$maxHeight][ext=mp4]/" +
-                    "best[height<=$maxHeight]/best"
+                if (useRelaxedBestFormat) {
+                    "b[height<=$maxHeight]/bv*[height<=$maxHeight]+ba/b/best"
+                } else {
+                    "bv*[height<=$maxHeight][ext=mp4]+ba[ext=m4a]/" +
+                        "bv*[height<=$maxHeight]+ba/" +
+                        "b[height<=$maxHeight][ext=mp4]/" +
+                        "b[height<=$maxHeight]/b/best"
+                }
             )
             req.addOption("--merge-output-format", "mp4")
         }

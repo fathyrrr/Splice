@@ -19,9 +19,34 @@ sealed interface EnqueueOutcome {
 
 object UrlNormalizer {
     private val trackingParams = setOf(
-        "si", "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
+        "si", "is", "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
         "igsh", "igshid", "fbclid", "feature", "pp", "s", "t"
     )
+
+    fun extractYouTubeVideoId(rawUrl: String): String? {
+        return runCatching {
+            val uri = URI(rawUrl.trim())
+            val host = (uri.host ?: "").lowercase().removePrefix("www.").removePrefix("m.").removePrefix("music.")
+            val path = uri.rawPath.orEmpty().trim('/')
+            when {
+                host == "youtu.be" && path.isNotBlank() ->
+                    path.substringBefore('/').takeIf { it.length in 8..15 }
+                host == "youtube.com" || host == "youtube-nocookie.com" -> {
+                    when {
+                        path.startsWith("watch") -> uri.rawQuery
+                            ?.split("&")
+                            ?.firstOrNull { it.startsWith("v=") }
+                            ?.substringAfter("v=")
+                            ?.takeIf { it.length in 8..15 }
+                        path.startsWith("shorts/") || path.startsWith("live/") || path.startsWith("embed/") ->
+                            path.substringAfter('/').substringBefore('/').takeIf { it.length in 8..15 }
+                        else -> null
+                    }
+                }
+                else -> null
+            }
+        }.getOrNull()
+    }
 
     fun extractFirstUrl(rawText: String): String? {
         val regex = Regex("""https?://[^\s"'<>]+""")
@@ -30,6 +55,9 @@ object UrlNormalizer {
 
     fun normalize(rawUrl: String): String {
         val trimmed = rawUrl.trim()
+        extractYouTubeVideoId(trimmed)?.let { videoId ->
+            return "https://youtube.com/watch?v=$videoId"
+        }
         return runCatching {
             val uri = URI(trimmed)
             val scheme = (uri.scheme ?: "https").lowercase()

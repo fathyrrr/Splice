@@ -358,6 +358,7 @@ fun HomeQueueScreen(
                                                             )
                                                         }
                                                     } else {
+                                                        container.youTubeEngine.cancelJob(job.id)
                                                         container.ytDlpEngine.cancelJob(job.id)
                                                         container.queueScheduler.cancelJob(job.id)
                                                         container.queueRepository.markPaused(job.id)
@@ -386,6 +387,7 @@ fun HomeQueueScreen(
                                             },
                                             onCancel = {
                                                 scope.launch {
+                                                    container.youTubeEngine.cancelJob(job.id)
                                                     container.ytDlpEngine.cancelJob(job.id)
                                                     container.queueScheduler.cancelJob(job.id)
                                                     container.queueRepository.markCancelled(job.id)
