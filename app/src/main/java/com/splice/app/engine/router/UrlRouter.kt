@@ -44,7 +44,14 @@ class UrlRouter(
     }
 
     fun isShortLink(rawUrl: String): Boolean {
-        val host = runCatching { URI(rawUrl.trim()).host?.lowercase() }.getOrNull().orEmpty()
+        val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase().orEmpty()
+        val path = uri.rawPath?.lowercase().orEmpty()
+        if ((host.endsWith("facebook.com") || host.endsWith("fb.com")) &&
+            (path.startsWith("/share/") || path.startsWith("/reel/"))
+        ) {
+            return true
+        }
         return host in setOf(
             "youtu.be",
             "vt.tiktok.com",

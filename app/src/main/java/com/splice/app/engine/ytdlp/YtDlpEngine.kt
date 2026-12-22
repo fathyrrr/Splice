@@ -92,9 +92,10 @@ class YtDlpEngine(private val appContext: Context) {
                 deferred.complete(Result.success(Unit))
             },
             onError = { err ->
-                _lastError.value = err.message
+                val detail = "${err::class.java.simpleName}: ${err.message.orEmpty()}".trim().trimEnd(':')
+                _lastError.value = detail
                 _initState.value = EngineInitState.ERROR
-                deferred.complete(Result.failure(err))
+                deferred.complete(Result.failure(RuntimeException(detail, err)))
             }
         )
         return deferred.await()

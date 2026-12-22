@@ -16,6 +16,16 @@
 -dontwarn org.schabi.newpipe.extractor.**
 -keep class org.schabi.newpipe.extractor.** { *; }
 
+# youtubedl-boom-lite + commons-compress + jackson (prevent R8 breaking zip unpack & JSON parsing)
+-keep class com.farimarwat.** { *; }
+-keep class com.yausername.** { *; }
+-keep class org.apache.commons.compress.** { *; }
+-keep class com.fasterxml.jackson.** { *; }
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-dontwarn org.apache.commons.compress.**
+-dontwarn com.fasterxml.jackson.**
+-dontwarn timber.log.**
+
 # OkHttp
 -dontwarn okhttp3.**
 -dontwarn okio.**
